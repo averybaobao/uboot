@@ -11,7 +11,7 @@ jobs:
   dispatch:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger FIP-build for ruijie-rg-x60-pro SP2 multi-layout
+      - name: Trigger FIP-build for ruijie_rg-x60-pro SP2 multi-layout
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -19,4 +19,4 @@ jobs:
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/averybaobao/uboot/actions/workflows/FIP-build.yml/dispatches \
-            -d '{"ref":"master","inputs":{"MODEL":"ruijie-rg-x60-pro","FIP_VERSION":"SP2","VARIANT":"default","EXTRA_OPTION":"multi_layout","FSTHEME":"bootstrap","COPY_BL2":"true","REPO_URL":"https://github.com/averybaobao/uboot","REPO_BRANCH":"master","pub_release":"true"}}'
+            -d '{"ref":"master","inputs":{"MODEL":"ruijie_rg-x60-pro","FIP_VERSION":"SP2","VARIANT":"default","EXTRA_OPTION":"multi_layout","FSTHEME":"bootstrap","COPY_BL2":"true","REPO_URL":"https://github.com/averybaobao/uboot","REPO_BRANCH":"master","pub_release":"true"}}'
