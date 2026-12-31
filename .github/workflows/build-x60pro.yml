@@ -1,0 +1,27 @@
+name: Build RG-X60 Pro FIP (On Demand)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger FIP-build for ruijie-rg-x60-pro SP2 multi-layout
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run "FIP-build.yml" --ref master \
+            -f MODEL=ruijie-rg-x60-pro \
+            -f FIP_VERSION=SP2 \
+            -f VARIANT=default \
+            -f EXTRA_OPTION=multi_layout \
+            -f FSTHEME=bootstrap \
+            -f COPY_BL2=true \
+            -f REPO_URL=https://github.com/averybaobao/uboot \
+            -f REPO_BRANCH=master \
+            -f pub_release=true
