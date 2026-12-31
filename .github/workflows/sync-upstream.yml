@@ -1,0 +1,61 @@
+name: Sync Upstream U-Boot
+
+on:
+  schedule:
+    - cron: '0 17 * * *'   # 01:00 Asia/Shanghai (UTC+8)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: master
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/Yuzhii0718/bl-mt798x-dhcpd.git
+          git fetch upstream master
+
+      - name: Rebase local commits onto upstream and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          ORIG_SHA="$(git rev-parse HEAD)"
+          UPSTREAM_SHA="$(git rev-parse upstream/master)"
+
+          if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+            echo "Already up-to-date with Yuzhii0718/bl-mt798x-dhcpd@master ($(git rev-parse --short "$UPSTREAM_SHA"))"
+            exit 0
+          fi
+
+          echo "Rebasing $(git rev-parse --short "$ORIG_SHA") onto upstream $(git rev-parse --short "$UPSTREAM_SHA")..."
+
+          # Rebase instead of ff-only merge so local commits (e.g. build-x60pro.yml)
+          # are preserved on top of upstream. Abort on conflict without touching remote.
+          if ! git rebase upstream/master; then
+            echo "::error::Rebase conflict detected. Remote master was not modified; resolve manually."
+            git rebase --abort
+            exit 1
+          fi
+
+          NEW_SHA="$(git rev-parse HEAD)"
+          echo "Rebased successfully: $ORIG_SHA -> $NEW_SHA"
+          echo "Preserved local commits on top of upstream:"
+          git log --oneline --no-merges upstream/master..HEAD
+
+          # Force-with-lease: refuse to push if master moved while the job was running.
+          git push --force-with-lease="refs/heads/master:$ORIG_SHA" origin master
+          echo "Synced master to $(git rev-parse --short "$NEW_SHA")"
