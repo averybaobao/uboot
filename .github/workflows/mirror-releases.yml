@@ -1,0 +1,100 @@
+name: Mirror Latest Upstream Release
+
+on:
+  schedule:
+    - cron: '10 17 * * *'   # 01:10 Asia/Shanghai (UTC+8), 10 min after sync-upstream
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-latest-release
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: master
+
+      - name: Mirror latest release and missing assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM: Yuzhii0718/bl-mt798x-dhcpd
+          TARGET: averybaobao/uboot
+        run: |
+          set -euo pipefail
+
+          LATEST_JSON="$(mktemp)"
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "$LATEST_JSON" "$WORKDIR"' EXIT
+
+          echo "Fetching latest release from $UPSTREAM ..."
+          gh api "repos/$UPSTREAM/releases/latest" > "$LATEST_JSON"
+
+          TAG="$(jq -r '.tag_name' "$LATEST_JSON")"
+          NAME="$(jq -r '.name // .tag_name' "$LATEST_JSON")"
+          BODY="$(jq -r '.body // ""' "$LATEST_JSON")"
+          PRERELEASE="$(jq -r '.prerelease' "$LATEST_JSON")"
+          TARGET_COMMIT="$(jq -r '.target_commitish // ""' "$LATEST_JSON")"
+          ASSET_COUNT="$(jq '.assets | length' "$LATEST_JSON")"
+
+          echo "Upstream latest: $TAG ($ASSET_COUNT assets, prerelease=$PRERELEASE)"
+
+          # 1. Ensure the release exists in target repo (idempotent; preserves existing tag)
+          if ! gh release view "$TAG" --repo "$TARGET" >/dev/null 2>&1; then
+            echo "Creating release $TAG in $TARGET ..."
+            CREATE_ARGS=(-X POST "repos/$TARGET/releases" -f tag_name="$TAG" -f name="$NAME" -f body="$BODY" -F prerelease="$PRERELEASE" -F draft=false)
+            if [ -n "$TARGET_COMMIT" ] && git cat-file -e "${TARGET_COMMIT}^{commit}" 2>/dev/null; then
+              CREATE_ARGS+=(-f target_commitish="$TARGET_COMMIT")
+            fi
+            gh api "${CREATE_ARGS[@]}" >/dev/null
+          else
+            echo "Release $TAG already exists in $TARGET."
+          fi
+
+          # 2. Compare asset names, download only missing ones, verify embedded md5, then upload
+          mapfile -t UPSTREAM_NAMES < <(jq -r '.assets[].name' "$LATEST_JSON")
+          mapfile -t EXISTING_NAMES < <(gh release view "$TAG" --repo "$TARGET" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          declare -A HAVE=()
+          for n in "${EXISTING_NAMES[@]}"; do HAVE["$n"]=1; done
+
+          MISSING=()
+          for n in "${UPSTREAM_NAMES[@]}"; do
+            if [ -z "${HAVE[$n]:-}" ]; then MISSING+=("$n"); fi
+          done
+
+          echo "Missing assets: ${#MISSING[@]} / ${#UPSTREAM_NAMES[@]}"
+          if [ "${#MISSING[@]}" -eq 0 ]; then
+            echo "Nothing to upload. Already in sync."
+            exit 0
+          fi
+
+          UPLOAD_FILES=()
+          for n in "${MISSING[@]}"; do
+            URL="$(jq -r --arg name "$n" '.assets[] | select(.name == $name) | .browser_download_url' "$LATEST_JSON")"
+            FILE="$WORKDIR/$n"
+            echo "  downloading $n"
+            curl -fLsS --retry 3 --retry-delay 2 --max-time 300 "$URL" -o "$FILE"
+
+            # Verify md5 embedded in filename when present: ..._md5-<32hex>_<timestamp>.<ext>
+            if [[ "$n" =~ _md5-([0-9a-f]{32})_ ]]; then
+              EXPECT="${BASH_REMATCH[1]}"
+              ACTUAL="$(md5sum "$FILE" | awk '{print $1}')"
+              if [ "$ACTUAL" != "$EXPECT" ]; then
+                echo "::error::MD5 mismatch for $n: expected $EXPECT, got $ACTUAL"
+                exit 1
+              fi
+            fi
+            UPLOAD_FILES+=("$FILE")
+          done
+
+          echo "Uploading ${#UPLOAD_FILES[@]} asset(s) to $TARGET@$TAG ..."
+          gh release upload "$TAG" "${UPLOAD_FILES[@]}" --repo "$TARGET" --clobber
+          echo "Mirror complete: $TAG"
